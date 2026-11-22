@@ -1,4 +1,5 @@
 require("dotenv").config();
+const nodemailer = require("nodemailer");
 const express = require("express");
 const session = require("express-session");
 const SQLiteStore = require("connect-sqlite3")(session);
@@ -64,6 +65,38 @@ if (db.prepare("SELECT COUNT(*) AS n FROM ads").get().n === 0) {
 const razorpay = process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
   ? new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET }) : null;
 
+  const emailTransporter =
+  process.env.SMTP_USER && process.env.SMTP_APP_PASSWORD
+    ? nodemailer.createTransport({
+        host: "smtp.gmail.com",
+        port: 465,
+        secure: true,
+        auth: {
+          user: process.env.SMTP_USER,
+          pass: process.env.SMTP_APP_PASSWORD
+        }
+      })
+    : null;
+
+async function sendNotificationEmail(subject, message) {
+  if (!emailTransporter) {
+    console.error("Email not sent: SMTP_USER or SMTP_APP_PASSWORD is missing.");
+    return;
+  }
+
+  try {
+    await emailTransporter.sendMail({
+      from: process.env.SMTP_USER,
+      to: "jainmayukh2503@gmail.com",
+      subject,
+      text: message
+    });
+
+    console.log("Email notification sent:", subject);
+  } catch (error) {
+    console.error("Email notification failed:", error.message);
+  }
+}
 app.set("trust proxy", 1);
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "1mb" }));
@@ -163,11 +196,26 @@ app.post("/api/payments/verify", formLimiter, async (req, res) => {
   }
 });
 
-app.post("/api/contact", formLimiter, (req, res) => {
+
+  app.post("/api/bookings", formLimiter, async (req, res) => {
   const name = clean(req.body.name, 100), email = clean(req.body.email, 160), message = clean(req.body.message, 3000);
   if (!name || !validEmail(email) || !message) return res.status(400).json({ error: "Please enter your name, a valid email, and a message." });
-  db.prepare("INSERT INTO messages (name, email, message) VALUES (?, ?, ?)").run(name, email, message);
-  res.status(201).json({ message: "Thanks! Your message has been received." });
+ db.prepare(
+  "INSERT INTO messages (name, email, message) VALUES (?, ?, ?)"
+).run(name, email, message);
+
+await sendNotificationEmail(
+  "New Ad Craft contact message",
+  `A new contact message was received.
+
+Name: ${name}
+Email: ${email}
+
+Message:
+${message}`
+);
+
+res.status(201).json({ message: "Thanks! Your message has been received." });
 });
 
 app.post("/api/admin/login", loginLimiter, async (req, res) => {
